@@ -1,0 +1,79 @@
+# ==========================================
+# Version Control & Git
+# ==========================================
+.git
+.gitignore
+.gitattributes
+
+# ==========================================
+# Virtual Environments & Host Dependencies
+# (Tuyệt đối không đưa venv từ máy Windows vào Docker Linux)
+# ==========================================
+.venv
+venv
+env
+ENV
+
+# ==========================================
+# Python Bytecode & Cache
+# ==========================================
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+
+# ==========================================
+# Environment Variables & Secrets
+# (Không bake credentials nhạy cảm vào Docker Image)
+# ==========================================
+.env
+.env.*
+*.env
+!.env.example
+
+# ==========================================
+# Large Datasets (DICOM / Medical Imaging)
+# (Tránh copy hàng trăm MB/GB ảnh y tế làm phình Docker Build Context)
+# ==========================================
+data
+
+# ==========================================
+# Tests & Coverage
+# ==========================================
+.pytest_cache
+.coverage
+.coverage.*
+htmlcov
+.mypy_cache
+.ruff_cache
+
+# ==========================================
+# Docker & Infrastructure Configs
+# ==========================================
+docker
+docker-compose*.yml
+docker-entrypoint-initdb.d
+Dockerfile*
+.dockerignore
+
+# ==========================================
+# IDE & Operating System Files
+# ==========================================
+.vscode
+.idea
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ==========================================
+# Logs & Documentation
+# ==========================================
+*.log
+logs
+README.md
+docs
+

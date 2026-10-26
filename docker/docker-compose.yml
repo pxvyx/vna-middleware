@@ -1,0 +1,61 @@
+name: da2
+
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: vna_postgres
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vna_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vna_secure_password}
+      POSTGRES_DB: ${POSTGRES_DB:-vna_dev}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: vna_minio
+    env_file:
+      - ../.env
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-admin12345}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":${MINIO_CONSOLE_PORT:-9001}"
+    restart: unless-stopped
+
+  # Container khởi tạo tự động thoát sau khi tạo xong bucket
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev
+    container_name: vna_minio_init
+    depends_on:
+      - minio
+    env_file:
+      - ../.env
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-admin12345}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME:-dicom-bucket}
+    entrypoint: >
+      /bin/sh -c "
+      until (/usr/bin/mc alias set myminio http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD}); do
+        echo 'Waiting for MinIO to start...';
+        sleep 2;
+      done;
+      /usr/bin/mc mb myminio/$${MINIO_BUCKET_NAME} || true;
+      echo 'MinIO initialization complete.';
+      exit 0;
+      "
+
+volumes:
+  pgdata:
+  minio_data:
