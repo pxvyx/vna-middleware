@@ -124,9 +124,21 @@ def normalize_person_name(
     parts = first_group.split("^")
     family_raw = parts[0] if len(parts) >= 1 else None
     given_raw = parts[1] if len(parts) >= 2 else None
+    middle_raw = parts[2] if len(parts) >= 3 else None
 
     family_name = strip_and_nullify(family_raw)
-    given_name = strip_and_nullify(given_raw)
+    given = strip_and_nullify(given_raw)
+    middle = strip_and_nullify(middle_raw)
+
+    if given and middle:
+        given_name = f"{given} {middle}"
+    elif given:
+        given_name = given
+    elif middle:
+        given_name = middle
+    else:
+        given_name = None
+
     return name_raw, family_name, given_name
 
 

@@ -45,6 +45,13 @@ class MinioService:
         """Lấy metadata/thông tin object trên MinIO."""
         return self.client.stat_object(self.bucket, object_key)
 
+    def list_objects(self, prefix: str | None = None, recursive: bool = True):
+        """
+        Liệt kê toàn bộ các đối tượng trong bucket (hỗ trợ recursive=True).
+        Trả về iterator các đối tượng MinIO (có object_name, size, v.v.).
+        """
+        return self.client.list_objects(self.bucket, prefix=prefix, recursive=recursive)
+
     def upload_file(self, object_key: str, file_path: str | Path) -> str:
         """
         Upload một file vật lý lên MinIO.

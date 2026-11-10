@@ -21,6 +21,7 @@ from pathlib import Path
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.ingestion.batch import BatchIngestResult, ingest_directory
+from app.ingestion.reconciler import ReconciliationReport, reconcile_storage
 from app.ingestion.service import IngestResult, MetadataUpdatePolicy, ingest_file
 
 
@@ -185,21 +186,79 @@ def _handle_single_file_mode(
     return 2
 
 
+def _handle_reconcile_mode(report_json: str | None) -> int:
+    """
+    Xử lý đối soát toàn vẹn dữ liệu hai chiều giữa PostgreSQL 17 và MinIO (--reconcile).
+
+    Tham số:
+        report_json: Đường dẫn tệp JSON để lưu báo cáo đối soát chi tiết (nếu có).
+
+    Trả về:
+        0 nếu is_clean là True, 1 nếu is_clean là False, 2 nếu lỗi hạ tầng.
+    """
+    try:
+        report: ReconciliationReport = reconcile_storage()
+    except (SQLAlchemyError, OSError) as exc:
+        print(f"INFRASTRUCTURE_ERROR {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"INFRASTRUCTURE_ERROR {exc}", file=sys.stderr)
+        return 2
+
+    # In đúng 1 dòng chuẩn hóa ra stdout (Bắt buộc theo đặc tả):
+    print(
+        f"RECONCILE_SUMMARY is_clean={report.is_clean} "
+        f"db_total={report.db_total_instances} "
+        f"db_stored={report.db_stored_instances} "
+        f"minio_objects={report.minio_total_objects} "
+        f"missing_in_minio={report.missing_in_minio_count} "
+        f"size_mismatch={report.size_mismatch_count} "
+        f"orphan_in_minio={report.orphan_in_minio_count} "
+        f"stuck_instances={report.stuck_instances_count} "
+        f"duration_seconds={report.duration_seconds:.4f}"
+    )
+
+    if report_json:
+        try:
+            out_file = Path(report_json)
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(out_file, "w", encoding="utf-8") as f:
+                json.dump(report.to_dict(), f, indent=2, ensure_ascii=False)
+        except OSError as exc:
+            print(f"FAILED_TO_WRITE_REPORT_JSON {exc}", file=sys.stderr)
+            return 2
+
+    if report.is_clean:
+        return 0
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     Điểm vào chính (CLI Entrypoint) của tiến trình nạp dữ liệu VNA.
 
     Cú pháp:
         python -m app.ingestion.cli <path> [--update-policy POLICY] [--report-json REPORT_JSON]
+        python -m app.ingestion.cli --reconcile [--report-json REPORT_JSON]
     """
     # Cấu hình log chỉ ghi từ mức WARNING vào stderr để giữ stdout sạch cho kết quả CLI
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 
     parser = argparse.ArgumentParser(
         prog="python -m app.ingestion.cli",
-        description="Ingest a single DICOM file or an entire directory into VNA PostgreSQL metadata store and MinIO.",
+        description="Ingest a single DICOM file or an entire directory into VNA PostgreSQL metadata store and MinIO, or reconcile storage integrity.",
     )
-    parser.add_argument("path", help="Path to a single .dcm file or a directory to ingest")
+    parser.add_argument(
+        "path",
+        nargs="?",
+        default=None,
+        help="Path to a single .dcm file or a directory to ingest",
+    )
+    parser.add_argument(
+        "--reconcile",
+        action="store_true",
+        help="Chạy đối soát toàn vẹn dữ liệu giữa PostgreSQL và MinIO",
+    )
     parser.add_argument(
         "--update-policy",
         choices=["preserve", "supplement", "merge"],
@@ -209,9 +268,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--report-json",
         default=None,
-        help="Optional path to output detailed batch summary as a JSON file",
+        help="Optional path to output detailed batch summary or reconciliation report as a JSON file",
     )
     args = parser.parse_args(argv)
+
+    if args.reconcile:
+        return _handle_reconcile_mode(args.report_json)
+
+    if not args.path:
+        parser.error("the following arguments are required: path (hoặc sử dụng cờ --reconcile)")
 
     batch_id = uuid.uuid4()
     policy = MetadataUpdatePolicy(args.update_policy)

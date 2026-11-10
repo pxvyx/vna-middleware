@@ -20,6 +20,8 @@ MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD", "admin12345")
 MINIO_BUCKET_NAME = os.getenv("MINIO_BUCKET_NAME", "dicom-bucket")
 MINIO_SECURE = os.getenv("MINIO_SECURE", "False").lower() in ("true", "1", "t")
 
+DEFAULT_TIMEZONE: str = os.getenv("DEFAULT_TIMEZONE", "+07:00")
+
 # Thêm vào cuối file app/config.py
 TCIA_4D_LUNG_DIR = os.getenv("TCIA_4D_LUNG_DIR", "")
 TCIA_BREAST_MRI_DIR = os.getenv("TCIA_BREAST_MRI_DIR", "")

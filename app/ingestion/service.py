@@ -117,33 +117,97 @@ def _apply_patient_metadata_update(
     norm: NormalizedDicomData,
     policy: MetadataUpdatePolicy,
     patient_changes: dict[str, Any],
+    *,
+    apply: bool = True,
 ) -> None:
     if policy == MetadataUpdatePolicy.PRESERVE:
         return
 
-    # 1. Cụm tên nguyên tử: (name_raw, family_name, given_name). Coi name_raw là khóa so sánh đại diện
-    update_name = False
+    # 1. Cụm tên nguyên tử: (name_raw, family_name, given_name)
     if policy == MetadataUpdatePolicy.SUPPLEMENT:
-        if patient.name_raw is None and norm.name_raw is not None:
-            update_name = True
+        # Trường hợp 1: Nếu bản ghi patient hiện tại trong DB đang có patient.name_raw is None
+        # (và cả family_name, given_name đều None), còn tệp mới có norm.name_raw is not None
+        if (
+            patient.name_raw is None
+            and patient.family_name is None
+            and patient.given_name is None
+            and norm.name_raw is not None
+        ):
+            if patient.name_raw != norm.name_raw:
+                patient_changes["name_raw"] = {"old": None, "new": norm.name_raw}
+            if norm.family_name is not None:
+                patient_changes["family_name"] = {"old": None, "new": norm.family_name}
+            if norm.given_name is not None:
+                patient_changes["given_name"] = {"old": None, "new": norm.given_name}
+            if apply:
+                patient.name_raw = norm.name_raw
+                patient.family_name = norm.family_name
+                patient.given_name = norm.given_name
+
+        # Trường hợp 2 (Làm giàu từng phần tên khi không xung đột):
+        # Nếu bản ghi patient hiện tại đã có một phần tên và tệp mới cung cấp phần còn khuyết
+        elif norm.name_raw is not None:
+            # Quy tắc chống xung đột (Bắt buộc): Kiểm tra mọi thành phần tên (family_name, given_name)
+            # mà cả DB hiện tại (current) VÀ tệp mới (incoming) đều khác None.
+            # Nếu có bất kỳ thành phần nào đều khác None nhưng khác giá trị nhau -> TỪ CHỐI cập nhật cụm tên.
+            conflict = False
+            for curr_val, incom_val in [
+                (patient.family_name, norm.family_name),
+                (patient.given_name, norm.given_name),
+            ]:
+                if curr_val is not None and incom_val is not None and curr_val != incom_val:
+                    conflict = True
+                    break
+
+            if not conflict:
+                # Quy tắc điền khuyết & đồng bộ name_raw: Kiểm tra xem family_name hoặc given_name có được bổ sung hay không
+                supp_family = patient.family_name is None and norm.family_name is not None
+                supp_given = patient.given_name is None and norm.given_name is not None
+
+                if supp_family or supp_given:
+                    final_family = norm.family_name if supp_family else patient.family_name
+                    final_given = norm.given_name if supp_given else patient.given_name
+
+                    if supp_family:
+                        patient_changes["family_name"] = {"old": None, "new": norm.family_name}
+                        if apply:
+                            patient.family_name = norm.family_name
+                    if supp_given:
+                        patient_changes["given_name"] = {"old": None, "new": norm.given_name}
+                        if apply:
+                            patient.given_name = norm.given_name
+
+                    # Đồng bộ lại patient.name_raw:
+                    # Nếu tệp mới đã chứa đầy đủ cả họ và tên khớp hoàn toàn với kết quả sau hợp nhất thì dùng norm.name_raw;
+                    # nếu hợp nhất từ hai phía thì tái tạo name_raw = f"{final_family or ''}^{final_given or ''}".rstrip("^")
+                    if norm.family_name == final_family and norm.given_name == final_given:
+                        final_name_raw = norm.name_raw
+                    else:
+                        final_name_raw = f"{final_family or ''}^{final_given or ''}".rstrip("^")
+
+                    if patient.name_raw != final_name_raw:
+                        patient_changes["name_raw"] = {"old": patient.name_raw, "new": final_name_raw}
+                        if apply:
+                            patient.name_raw = final_name_raw
+
     elif policy == MetadataUpdatePolicy.MERGE:
         if norm.name_raw is not None and (
             patient.name_raw != norm.name_raw
-            or patient.family_name != norm.family_name
-            or patient.given_name != norm.given_name
+            or (norm.family_name is not None and patient.family_name != norm.family_name)
+            or (norm.given_name is not None and patient.given_name != norm.given_name)
         ):
-            update_name = True
-
-    if update_name:
-        if patient.name_raw != norm.name_raw:
-            patient_changes["name_raw"] = {"old": patient.name_raw, "new": norm.name_raw}
-        if patient.family_name != norm.family_name:
-            patient_changes["family_name"] = {"old": patient.family_name, "new": norm.family_name}
-        if patient.given_name != norm.given_name:
-            patient_changes["given_name"] = {"old": patient.given_name, "new": norm.given_name}
-        patient.name_raw = norm.name_raw
-        patient.family_name = norm.family_name
-        patient.given_name = norm.given_name
+            if patient.name_raw != norm.name_raw:
+                patient_changes["name_raw"] = {"old": patient.name_raw, "new": norm.name_raw}
+            if norm.family_name is not None and patient.family_name != norm.family_name:
+                patient_changes["family_name"] = {"old": patient.family_name, "new": norm.family_name}
+            if norm.given_name is not None and patient.given_name != norm.given_name:
+                patient_changes["given_name"] = {"old": patient.given_name, "new": norm.given_name}
+            if apply:
+                patient.name_raw = norm.name_raw
+                if norm.family_name is not None:
+                    patient.family_name = norm.family_name
+                if norm.given_name is not None:
+                    patient.given_name = norm.given_name
 
     # 2. birth_date: xét độc lập
     if policy == MetadataUpdatePolicy.SUPPLEMENT:
@@ -152,27 +216,31 @@ def _apply_patient_metadata_update(
                 "old": None,
                 "new": _format_diff_val(norm.birth_date),
             }
-            patient.birth_date = norm.birth_date
+            if apply:
+                patient.birth_date = norm.birth_date
     elif policy == MetadataUpdatePolicy.MERGE:
         if norm.birth_date is not None and patient.birth_date != norm.birth_date:
             patient_changes["birth_date"] = {
                 "old": _format_diff_val(patient.birth_date),
                 "new": _format_diff_val(norm.birth_date),
             }
-            patient.birth_date = norm.birth_date
+            if apply:
+                patient.birth_date = norm.birth_date
 
     # 3. sex: xét độc lập
     if policy == MetadataUpdatePolicy.SUPPLEMENT:
         if patient.sex is None and norm.sex is not None:
             patient_changes["sex"] = {"old": None, "new": norm.sex}
-            patient.sex = norm.sex
+            if apply:
+                patient.sex = norm.sex
     elif policy == MetadataUpdatePolicy.MERGE:
         if norm.sex is not None and patient.sex != norm.sex:
             patient_changes["sex"] = {"old": patient.sex, "new": norm.sex}
-            patient.sex = norm.sex
+            if apply:
+                patient.sex = norm.sex
 
     # Quy tắc cập nhật patient.updated_at: Chỉ khi có ít nhất 1 cột thực sự thay đổi
-    if patient_changes:
+    if patient_changes and apply:
         patient.updated_at = datetime.now(timezone.utc)
 
 
@@ -181,6 +249,8 @@ def _apply_study_metadata_update(
     norm: NormalizedDicomData,
     policy: MetadataUpdatePolicy,
     study_changes: dict[str, Any],
+    *,
+    apply: bool = True,
 ) -> None:
     if policy == MetadataUpdatePolicy.PRESERVE:
         return
@@ -200,14 +270,16 @@ def _apply_study_metadata_update(
                     "old": None,
                     "new": _format_diff_val(incoming_val),
                 }
-                setattr(study, col_name, incoming_val)
+                if apply:
+                    setattr(study, col_name, incoming_val)
         elif policy == MetadataUpdatePolicy.MERGE:
             if incoming_val is not None and current_val != incoming_val:
                 study_changes[col_name] = {
                     "old": _format_diff_val(current_val),
                     "new": _format_diff_val(incoming_val),
                 }
-                setattr(study, col_name, incoming_val)
+                if apply:
+                    setattr(study, col_name, incoming_val)
 
 
 def _apply_series_metadata_update(
@@ -215,6 +287,8 @@ def _apply_series_metadata_update(
     norm: NormalizedDicomData,
     policy: MetadataUpdatePolicy,
     series_changes: dict[str, Any],
+    *,
+    apply: bool = True,
 ) -> None:
     if policy == MetadataUpdatePolicy.PRESERVE:
         return
@@ -232,14 +306,16 @@ def _apply_series_metadata_update(
                     "old": None,
                     "new": _format_diff_val(incoming_val),
                 }
-                setattr(series, col_name, incoming_val)
+                if apply:
+                    setattr(series, col_name, incoming_val)
         elif policy == MetadataUpdatePolicy.MERGE:
             if incoming_val is not None and current_val != incoming_val:
                 series_changes[col_name] = {
                     "old": _format_diff_val(current_val),
                     "new": _format_diff_val(incoming_val),
                 }
-                setattr(series, col_name, incoming_val)
+                if apply:
+                    setattr(series, col_name, incoming_val)
 
 
 def _persist_hierarchy(
@@ -292,7 +368,8 @@ def _persist_hierarchy(
         session.add(patient)
         session.flush()
     else:
-        _apply_patient_metadata_update(patient, norm, policy, patient_changes)
+        # AUD-03: Tính toán thay đổi ở Pha 1 nhưng chưa áp dụng cho NEW/RETRY
+        _apply_patient_metadata_update(patient, norm, policy, patient_changes, apply=False)
         if patient_changes:
             changes["patient"] = patient_changes
 
@@ -320,7 +397,8 @@ def _persist_hierarchy(
                 existing_parent=str(study.patient_fk),
                 incoming_parent=str(patient.id),
             )
-        _apply_study_metadata_update(study, norm, policy, study_changes)
+        # AUD-03: Tính toán thay đổi ở Pha 1 nhưng chưa áp dụng cho NEW/RETRY
+        _apply_study_metadata_update(study, norm, policy, study_changes, apply=False)
         if study_changes:
             changes["study"] = study_changes
 
@@ -353,7 +431,8 @@ def _persist_hierarchy(
                 existing_modality=series.modality,
                 incoming_modality=norm.modality,
             )
-        _apply_series_metadata_update(series, norm, policy, series_changes)
+        # AUD-03: Tính toán thay đổi ở Pha 1 nhưng chưa áp dụng cho NEW/RETRY
+        _apply_series_metadata_update(series, norm, policy, series_changes, apply=False)
         if series_changes:
             changes["series"] = series_changes
 
@@ -380,6 +459,13 @@ def _persist_hierarchy(
 
         # Nhánh 2: DUPLICATE (sha256 match AND status == 'stored')
         if existing_status == "stored":
+            if changes:
+                if "patient" in changes:
+                    _apply_patient_metadata_update(patient, norm, policy, {}, apply=True)
+                if "study" in changes:
+                    _apply_study_metadata_update(study, norm, policy, {}, apply=True)
+                if "series" in changes:
+                    _apply_series_metadata_update(series, norm, policy, {}, apply=True)
             return ("DUPLICATE", existing_sha256, existing_status, changes)
 
         # Nhánh 3: RETRY (sha256 match AND status in ('pending', 'failed'))
@@ -612,18 +698,8 @@ def ingest_file(
                 )
 
             # NEW hoặc RETRY: Commit Pha 1 (instance ở trạng thái 'pending') trước khi gọi MinIO
+            # AUD-03: Hoãn áp dụng thay đổi siêu dữ liệu cha đã tồn tại và METADATA_UPDATED sang Pha 2
             data_session.commit()
-            if changes:
-                record_metadata_updated_audit(
-                    factory,
-                    batch_id=batch_id,
-                    sop_uid=norm.sop_uid,
-                    study_uid=norm.study_uid,
-                    sha256_incoming=sha256,
-                    policy=update_policy.value,
-                    changes=changes,
-                    source_path=source_path_str,
-                )
 
         except ParentMismatchError as mismatch:
             data_session.rollback()
@@ -707,6 +783,41 @@ def ingest_file(
                 inst.ingested_at = datetime.now(timezone.utc)
                 inst.error_message = None
 
+                # AUD-03: Áp dụng các thay đổi siêu dữ liệu cha đã hoãn từ Pha 1 (nếu có)
+                if changes:
+                    if "patient" in changes:
+                        p = status_session.execute(
+                            select(Patient).where(
+                                Patient.patient_id == norm.patient_id,
+                                Patient.issuer == norm.issuer,
+                            )
+                        ).scalar_one()
+                        _apply_patient_metadata_update(p, norm, update_policy, {}, apply=True)
+
+                    if "study" in changes:
+                        s = status_session.execute(
+                            select(Study).where(Study.study_uid == norm.study_uid)
+                        ).scalar_one()
+                        _apply_study_metadata_update(s, norm, update_policy, {}, apply=True)
+
+                    if "series" in changes:
+                        ser = status_session.execute(
+                            select(Series).where(Series.series_uid == norm.series_uid)
+                        ).scalar_one()
+                        _apply_series_metadata_update(ser, norm, update_policy, {}, apply=True)
+
+        if changes:
+            record_metadata_updated_audit(
+                factory,
+                batch_id=batch_id,
+                sop_uid=norm.sop_uid,
+                study_uid=norm.study_uid,
+                sha256_incoming=sha256,
+                policy=update_policy.value,
+                changes=changes,
+                source_path=source_path_str,
+            )
+
         record_stored_audit(
             factory,
             batch_id=batch_id,
@@ -759,5 +870,5 @@ def ingest_file(
             sop_uid=norm.sop_uid,
             study_uid=norm.study_uid,
             object_key=object_key,
-            metadata_updated=bool(changes),
+            metadata_updated=False,
         )

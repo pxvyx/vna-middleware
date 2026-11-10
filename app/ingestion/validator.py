@@ -83,6 +83,7 @@ def _validate_uid(value: str | None, tag_label: str, issues: list[ValidationIssu
         or value.startswith(".")
         or value.endswith(".")
         or ".." in value
+        or any(len(comp) > 1 and comp.startswith("0") for comp in value.split("."))
     ):
         issues.append(
             ValidationIssue(

@@ -118,7 +118,8 @@ def discover_dicom_files(root_dir: str | Path) -> DiscoveryResult:
     Quy tắc phân loại:
       1. Tệp ứng viên (Candidates):
          - Tệp thường có phần mở rộng .dcm hoặc .dicom (không phân biệt hoa/thường).
-         - Tệp thường không có phần mở rộng (suffix == ""), ngoại trừ các tệp nằm trong
+         - Tệp thường không có phần mở rộng (suffix == "") hoặc có đuôi chỉ gồm chữ số
+           (ví dụ SOPInstanceUID, số hiệu lát cắt), ngoại trừ các tệp nằm trong
            EXCLUDED_NON_EXTENSION_NAMES (ví dụ DICOMDIR, README...) và không phải tệp ẩn.
       2. Tệp bị bỏ qua (Skipped):
          - Tệp ẩn hoặc nằm trong thư mục con ẩn (bất kỳ thành phần đường dẫn nào bắt đầu bằng dấu chấm '.').
@@ -163,8 +164,8 @@ def discover_dicom_files(root_dir: str | Path) -> DiscoveryResult:
         # 2. Tệp có phần mở rộng .dcm hoặc .dicom
         if suffix_lower in DICOM_EXTENSIONS:
             candidates.append(item)
-        # 3. Tệp không có phần mở rộng (DICOM Media Interchange PS3.12, ví dụ IM000001, 1-01)
-        elif suffix_lower == "":
+        # 3. Tệp không có phần mở rộng hoặc có đuôi chỉ gồm chữ số (SOPInstanceUID / số lát cắt)
+        elif suffix_lower == "" or suffix_lower[1:].isdigit():
             if item.name.upper() in EXCLUDED_NON_EXTENSION_NAMES:
                 skipped.append(item)
             else:
