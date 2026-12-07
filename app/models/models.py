@@ -4,7 +4,7 @@ from sqlalchemy import (
     String, Integer, BigInteger, Date, Time, DateTime, 
     ForeignKey, CheckConstraint, UniqueConstraint, Index, text
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from app.models.base import Base
 
@@ -22,6 +22,8 @@ class Patient(Base):
     
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
+
+    studies: Mapped[list["Study"]] = relationship(back_populates="patient", passive_deletes="all")
 
     __table_args__ = (
         CheckConstraint("length(patient_id) > 0", name="patient_id_not_empty"),
@@ -41,6 +43,9 @@ class Study(Base):
     
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
 
+    patient: Mapped["Patient"] = relationship(back_populates="studies")
+    series: Mapped[list["Series"]] = relationship(back_populates="study", passive_deletes="all")
+
     __table_args__ = (
         Index("ix_study_patient_fk", "patient_fk"),
         Index("ix_study_study_date", "study_date"),
@@ -54,6 +59,9 @@ class Series(Base):
     modality: Mapped[str] = mapped_column(String(16), nullable=False)
     series_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     description: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    study: Mapped["Study"] = relationship(back_populates="series")
+    instances: Mapped[list["Instance"]] = relationship(back_populates="series", passive_deletes="all")
 
     __table_args__ = (
         Index("ix_series_study_uid", "study_uid"),
@@ -74,6 +82,8 @@ class Instance(Base):
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending", server_default="pending")
     error_message: Mapped[str | None] = mapped_column(String, nullable=True)
     ingested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    series: Mapped["Series"] = relationship(back_populates="instances")
 
     __table_args__ = (
         CheckConstraint("length(sha256) = 64 AND sha256 ~ '^[0-9a-f]{64}$'", name="sha256_format"),
