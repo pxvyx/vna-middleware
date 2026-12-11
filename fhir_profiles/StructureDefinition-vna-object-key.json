@@ -1,0 +1,51 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "vna-object-key",
+  "url": "http://vna.local/fhir/StructureDefinition/object-key",
+  "version": "1.0.0",
+  "name": "VnaObjectKey",
+  "title": "VNA MinIO Object Key Extension",
+  "status": "active",
+  "description": "MinIO S3 object key referencing the immutable DICOM binary stored in VNA.",
+  "fhirVersion": "4.0.1",
+  "kind": "complex-type",
+  "abstract": false,
+  "context": [
+    {
+      "type": "element",
+      "expression": "ImagingStudy.series.instance"
+    }
+  ],
+  "type": "Extension",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+  "derivation": "constraint",
+  "differential": {
+    "element": [
+      {
+        "id": "Extension",
+        "path": "Extension",
+        "short": "VNA MinIO object key"
+      },
+      {
+        "id": "Extension.extension",
+        "path": "Extension.extension",
+        "max": "0"
+      },
+      {
+        "id": "Extension.url",
+        "path": "Extension.url",
+        "fixedUri": "http://vna.local/fhir/StructureDefinition/object-key"
+      },
+      {
+        "id": "Extension.value[x]",
+        "path": "Extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "string"
+          }
+        ]
+      }
+    ]
+  }
+}

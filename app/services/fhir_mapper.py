@@ -21,6 +21,7 @@ from fhir.resources.R4B.bundle import (
 )
 from fhir.resources.R4B.capabilitystatement import (
     CapabilityStatement as R4BCapabilityStatement,
+    CapabilityStatementImplementation,
     CapabilityStatementRest,
     CapabilityStatementRestResource,
     CapabilityStatementRestResourceInteraction,
@@ -150,6 +151,7 @@ def build_searchset_bundle(
 
 def build_capability_statement(
     software_version: str = "1.0.0",
+    implementation_url: str = "http://localhost:8000/fhir",
 ) -> R4BCapabilityStatement:
     """Build an HL7 FHIR R4 (v4.0.1) CapabilityStatement for the VNA middleware."""
     now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -201,6 +203,10 @@ def build_capability_statement(
         software=CapabilityStatementSoftware(
             name="VNA Middleware FHIR R4 Server",
             version=software_version,
+        ),
+        implementation=CapabilityStatementImplementation(
+            description="VNA Middleware FHIR R4 Server",
+            url=implementation_url,
         ),
         fhirVersion="4.0.1",
         format=["application/fhir+json", "json"],
