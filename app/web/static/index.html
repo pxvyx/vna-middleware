@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VNA Middleware — HL7 FHIR R4 Console</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">VNA</div>
+        <div>
+          <h1>VNA Middleware Console</h1>
+          <p class="subtitle">Nạp DICOM 2 pha (PostgreSQL 17 + MinIO) &amp; Tra cứu HL7 FHIR R4 chỉ đọc</p>
+        </div>
+      </div>
+
+      <div class="status-group">
+        <span id="healthBadge" class="pill pill-muted">DB: Đang kiểm tra...</span>
+        <span id="fhirBadge" class="pill pill-muted">FHIR: Đang kiểm tra...</span>
+        <button id="btnRefreshStatus" class="btn btn-secondary btn-sm" type="button">Làm mới trạng thái</button>
+        <a class="btn btn-primary btn-sm" href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-stack">
+    <!-- 1. Tiếp nhận tệp DICOM (POST /api/ingest) -->
+    <section class="card" id="ingestSection">
+      <div class="card-header">
+        <div>
+          <h2>1. Tiếp nhận tệp DICOM (2 pha)</h2>
+          <p class="card-desc">Gửi 1 hoặc nhiều tệp DICOM qua <code>POST /api/ingest</code> (tách biệt hoàn toàn khỏi <code>/fhir/*</code>, streaming theo khối 1 MiB).</p>
+        </div>
+      </div>
+
+      <form id="ingestForm" class="ingest-form">
+        <div id="dropZone" class="dropzone" tabindex="0" role="button" aria-label="Chọn hoặc kéo thả tệp DICOM">
+          <input id="fileInput" type="file" name="files" multiple hidden />
+          <div class="dropzone-title">Kéo thả tệp DICOM vào đây hoặc nhấn để chọn tệp</div>
+          <div class="dropzone-hint">Hỗ trợ <code>.dcm</code>, <code>.dicom</code> và tệp DICOM không đuôi mở rộng (tối đa 50 tệp / lượt, 100 MiB / tệp).</div>
+          <div id="selectedFilesInfo" class="selected-files-info"></div>
+        </div>
+
+        <div class="ingest-controls">
+          <div class="field">
+            <label for="updatePolicy">Chính sách cập nhật siêu dữ liệu (<code>update_policy</code>)</label>
+            <select id="updatePolicy" name="update_policy">
+              <option value="supplement" selected>supplement (Mặc định — chỉ điền trường NULL)</option>
+              <option value="preserve">preserve (First-wins — giữ nguyên dữ liệu cũ)</option>
+              <option value="merge">merge (Cập nhật khi khác giá trị và khác NULL)</option>
+            </select>
+          </div>
+          <div class="ingest-actions">
+            <button id="btnClearFiles" class="btn btn-secondary" type="button">Xóa danh sách</button>
+            <button id="btnUpload" class="btn btn-primary" type="submit">Nạp DICOM lên VNA</button>
+          </div>
+        </div>
+      </form>
+
+      <div id="ingestStatusBanner" class="banner hidden"></div>
+
+      <div id="ingestResultPanel" class="hidden">
+        <div class="summary-strip">
+          <div class="stat"><span class="stat-label">HTTP</span><span id="ingHttpStatus" class="stat-value">-</span></div>
+          <div class="stat"><span class="stat-label">Processed</span><span id="ingProcessed" class="stat-value">0</span></div>
+          <div class="stat"><span class="stat-label">STORED</span><span id="ingStored" class="stat-value text-ok">0</span></div>
+          <div class="stat"><span class="stat-label">DUPLICATE</span><span id="ingDuplicate" class="stat-value text-info">0</span></div>
+          <div class="stat"><span class="stat-label">CONFLICT</span><span id="ingConflict" class="stat-value text-warn">0</span></div>
+          <div class="stat"><span class="stat-label">REJECTED</span><span id="ingRejected" class="stat-value text-err">0</span></div>
+          <div class="stat"><span class="stat-label">FAILED</span><span id="ingFailed" class="stat-value text-err">0</span></div>
+          <div class="stat"><span class="stat-label">METADATA_UPDATED</span><span id="ingMetaUpdated" class="stat-value">0</span></div>
+        </div>
+        <div class="batch-line">Batch ID: <code id="ingBatchId">-</code></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tên tệp</th>
+                <th>Trạng thái</th>
+                <th>Reason Code</th>
+                <th>SOP Instance UID</th>
+                <th>MinIO Object Key</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="ingestResultsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Tra cứu Bệnh nhân (GET /fhir/Patient) -->
+    <section class="card" id="patientSection">
+      <div class="card-header">
+        <div>
+          <h2>2. Tra cứu Bệnh nhân (<code>GET /fhir/Patient</code>)</h2>
+          <p class="card-desc">Hỗ trợ token <code>identifier</code>: <code>PID</code>, <code>|PID</code>, <code>urn:vna:issuer:HOSP|PID</code>.</p>
+        </div>
+        <span id="patientTotalBadge" class="pill pill-muted">Total: -</span>
+      </div>
+
+      <form id="patientSearchForm" class="filter-bar">
+        <div class="field grow">
+          <label for="patientIdentifier">Identifier</label>
+          <input id="patientIdentifier" type="text" placeholder="VD: 100_HM10395 hoặc urn:vna:issuer:HOSP_A|VN-001" />
+        </div>
+        <div class="field compact">
+          <label for="patientCount">_count</label>
+          <select id="patientCount">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </div>
+        <div class="filter-actions">
+          <button class="btn btn-primary" type="submit">Tìm Patient</button>
+          <button id="btnPatientReset" class="btn btn-secondary" type="button">Đặt lại</button>
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Patient UUID</th>
+              <th>Identifier (system / value)</th>
+              <th>Họ tên</th>
+              <th>Giới tính</th>
+              <th>Ngày sinh</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="patientTableBody">
+            <tr><td colspan="6" class="empty-cell">Đang tải dữ liệu bệnh nhân...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-bar">
+        <button id="btnPatientPrev" class="btn btn-secondary btn-sm" type="button" disabled>&larr; Trang trước</button>
+        <span id="patientPageInfo" class="muted"></span>
+        <button id="btnPatientNext" class="btn btn-secondary btn-sm" type="button" disabled>Trang sau &rarr;</button>
+      </div>
+    </section>
+
+    <!-- 3. Tra cứu Ca chụp & Chi tiết (GET /fhir/ImagingStudy) -->
+    <section class="card" id="studySection">
+      <div class="card-header">
+        <div>
+          <h2>3. Tra cứu Ca chụp &amp; Cây phân cấp (<code>GET /fhir/ImagingStudy</code>)</h2>
+          <p class="card-desc">Chỉ hiển thị các ca chụp có ít nhất 1 ảnh ở trạng thái <code>stored</code> trên PostgreSQL 17 và MinIO.</p>
+        </div>
+        <span id="studyTotalBadge" class="pill pill-muted">Total: -</span>
+      </div>
+
+      <form id="studySearchForm" class="filter-bar">
+        <div class="field grow">
+          <label for="studyPatientFilter">Patient Reference / UUID</label>
+          <input id="studyPatientFilter" type="text" placeholder="VD: Patient/{uuid} hoặc {uuid}" />
+        </div>
+        <div class="field compact">
+          <label for="studyModalityFilter">Modality</label>
+          <select id="studyModalityFilter">
+            <option value="">Tất cả</option>
+            <option value="CT">CT</option>
+            <option value="MR">MR</option>
+            <option value="RTSTRUCT">RTSTRUCT</option>
+          </select>
+        </div>
+        <div class="field compact">
+          <label for="studyStartedFilter">Started (YYYY-MM-DD)</label>
+          <input id="studyStartedFilter" type="text" placeholder="2026-04-10" />
+        </div>
+        <div class="field compact">
+          <label for="studyCount">_count</label>
+          <select id="studyCount">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+          </select>
+        </div>
+        <div class="filter-actions">
+          <button class="btn btn-primary" type="submit">Tìm Study</button>
+          <button id="btnStudyReset" class="btn btn-secondary" type="button">Đặt lại</button>
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Study Instance UID</th>
+              <th>Subject</th>
+              <th>Modality</th>
+              <th>Started</th>
+              <th>Series / Instances</th>
+              <th>Mô tả</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="studyTableBody">
+            <tr><td colspan="7" class="empty-cell">Đang tải danh sách ca chụp...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination-bar">
+        <button id="btnStudyPrev" class="btn btn-secondary btn-sm" type="button" disabled>&larr; Trang trước</button>
+        <span id="studyPageInfo" class="muted"></span>
+        <button id="btnStudyNext" class="btn btn-secondary btn-sm" type="button" disabled>Trang sau &rarr;</button>
+      </div>
+
+      <!-- Chi tiết Study -> Series -> Instance -->
+      <div id="studyDetailPanel" class="detail-panel hidden">
+        <div class="detail-header">
+          <div>
+            <h3>Chi tiết ImagingStudy</h3>
+            <p class="mono small" id="studyDetailUid"></p>
+          </div>
+          <button id="btnCloseStudyDetail" class="btn btn-secondary btn-sm" type="button">Đóng chi tiết</button>
+        </div>
+        <div id="studyDetailMeta" class="meta-grid"></div>
+        <div id="studySeriesContainer" class="series-stack"></div>
+      </div>
+    </section>
+
+    <!-- 4. FHIR R4 JSON Inspector -->
+    <section class="card" id="inspectorSection">
+      <div class="card-header">
+        <div>
+          <h2>4. FHIR R4 JSON Inspector</h2>
+          <p class="card-desc">Hiển thị phản hồi thô từ API (bao gồm <code>Bundle</code>, <code>Patient</code>, <code>ImagingStudy</code>, <code>CapabilityStatement</code> và <code>OperationOutcome</code>).</p>
+        </div>
+        <button id="btnCopyJson" class="btn btn-secondary btn-sm" type="button">Sao chép JSON</button>
+      </div>
+
+      <div class="inspector-meta">
+        <span>Request: <code id="inspRequest">-</code></span>
+        <span>Status: <code id="inspStatus">-</code></span>
+        <span>Content-Type: <code id="inspContentType">-</code></span>
+        <span>Latency: <code id="inspLatency">-</code></span>
+      </div>
+      <pre id="inspectorOutput" class="json-viewer">{}</pre>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>VNA Middleware &bull; HL7 FHIR R4 (v4.0.1) &bull; Chỉ đọc trên <code>/fhir/*</code>, nạp DICOM qua <code>POST /api/ingest</code></span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

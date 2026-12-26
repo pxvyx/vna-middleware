@@ -25,3 +25,12 @@ DEFAULT_TIMEZONE: str = os.getenv("DEFAULT_TIMEZONE", "+07:00")
 # Thêm vào cuối file app/config.py
 TCIA_4D_LUNG_DIR = os.getenv("TCIA_4D_LUNG_DIR", "")
 TCIA_BREAST_MRI_DIR = os.getenv("TCIA_BREAST_MRI_DIR", "")
+
+# WEB UPLOAD SAFETY LIMITS
+MAX_UPLOAD_FILE_BYTES: int = int(
+    os.getenv("MAX_UPLOAD_FILE_BYTES", str(100 * 1024 * 1024))
+)
+MAX_UPLOAD_FILES_PER_REQUEST: int = int(
+    os.getenv("MAX_UPLOAD_FILES_PER_REQUEST", "50")
+)
+UPLOAD_CHUNK_BYTES: int = 1024 * 1024

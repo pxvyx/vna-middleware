@@ -70,10 +70,15 @@ ehthumbs.db
 Desktop.ini
 
 # ==========================================
-# Logs & Documentation
+# Logs, Tools, Caches, Reports & Documentation
 # ==========================================
 *.log
 logs
 README.md
 docs
+docs/reports
+tools
+.fhir-cache
+reports
+tests
 

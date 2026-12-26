@@ -73,6 +73,11 @@ def build_pagination_links(
     return self_url, next_url, prev_url
 
 
+def _is_fhir_request(request: Request) -> bool:
+    path = request.url.path
+    return path == "/fhir" or path.startswith("/fhir/")
+
+
 def _outcome_response(
     status_code: int,
     severity: str,
@@ -120,18 +125,23 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation_error(
         request: Request, exc: RequestValidationError
-    ) -> FHIRJSONResponse:
+    ) -> JSONResponse:
         parts = []
         for err in exc.errors():
             loc = ".".join(str(item) for item in err.get("loc", ()))
             msg = err.get("msg", "Invalid value")
             parts.append(f"{loc}: {msg}" if loc else msg)
         diagnostics = "; ".join(parts) if parts else "Request validation error"
-        return _outcome_response(
-            status_code=400,
-            severity="error",
-            code="invalid",
-            diagnostics=diagnostics,
+        if _is_fhir_request(request):
+            return _outcome_response(
+                status_code=400,
+                severity="error",
+                code="invalid",
+                diagnostics=diagnostics,
+            )
+        return JSONResponse(
+            status_code=422,
+            content={"detail": diagnostics},
         )
 
     @app.exception_handler(StarletteHTTPException)
@@ -139,7 +149,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         headers = dict(exc.headers) if exc.headers else None
-        if request.url.path.startswith("/fhir"):
+        if _is_fhir_request(request):
             issue_code = _HTTP_STATUS_TO_ISSUE_CODE.get(exc.status_code, "processing")
             return _outcome_response(
                 status_code=exc.status_code,
@@ -157,35 +167,45 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(SQLAlchemyError)
     async def handle_sqlalchemy_error(
         request: Request, exc: SQLAlchemyError
-    ) -> FHIRJSONResponse:
+    ) -> JSONResponse:
         logger.error(
             "Database error on %s %s",
             request.method,
             request.url.path,
             exc_info=True,
         )
-        return _outcome_response(
+        if _is_fhir_request(request):
+            return _outcome_response(
+                status_code=500,
+                severity="fatal",
+                code="exception",
+                diagnostics="Internal server error",
+            )
+        return JSONResponse(
             status_code=500,
-            severity="fatal",
-            code="exception",
-            diagnostics="Internal server error",
+            content={"detail": "Internal server error"},
         )
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(
         request: Request, exc: Exception
-    ) -> FHIRJSONResponse:
+    ) -> JSONResponse:
         logger.error(
             "Unhandled exception on %s %s",
             request.method,
             request.url.path,
             exc_info=True,
         )
-        return _outcome_response(
+        if _is_fhir_request(request):
+            return _outcome_response(
+                status_code=500,
+                severity="fatal",
+                code="exception",
+                diagnostics="Internal server error",
+            )
+        return JSONResponse(
             status_code=500,
-            severity="fatal",
-            code="exception",
-            diagnostics="Internal server error",
+            content={"detail": "Internal server error"},
         )
 
 

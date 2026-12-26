@@ -15,6 +15,12 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-vna_admin} -d $${POSTGRES_DB:-vna_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
     restart: unless-stopped
 
   minio:
@@ -55,6 +61,41 @@ services:
       echo 'MinIO initialization complete.';
       exit 0;
       "
+
+  api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: vna-middleware-api:1.0.0
+    container_name: vna_api
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-vna_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vna_secure_password}
+      POSTGRES_DB: ${POSTGRES_DB:-vna_dev}
+      MINIO_URL: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-admin12345}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME:-dicom-bucket}
+      MINIO_SECURE: ${MINIO_SECURE:-False}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-+07:00}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
 
 volumes:
   pgdata:
